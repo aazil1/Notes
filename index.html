@@ -1,0 +1,299 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Local Notepad</title>
+  <style>
+    :root{
+      --bg:#0f1724; /* deep slate */
+      --panel:#0b1220;
+      --muted:#9aa4b2;
+      --accent:#7c5cff;
+      --glass: rgba(255,255,255,0.03);
+    }
+    *{box-sizing:border-box}
+    html,body{height:100%;margin:0;font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,'Helvetica Neue',Arial; background:linear-gradient(180deg,var(--bg),#071021);color:#e6eef6}
+    .app{display:grid;grid-template-columns:320px 1fr;gap:18px;height:100vh;padding:18px}
+
+    /* Sidebar */
+    .sidebar{background:linear-gradient(180deg,var(--panel),#071826);border-radius:12px;padding:14px;display:flex;flex-direction:column}
+    .brand{display:flex;gap:10px;align-items:center;margin-bottom:10px}
+    .logo{width:42px;height:42px;border-radius:10px;background:linear-gradient(135deg,var(--accent),#3bb7ff);display:flex;align-items:center;justify-content:center;font-weight:700}
+    .title{font-size:16px;font-weight:600}
+    .controls{display:flex;gap:8px;margin:8px 0}
+    button{background:var(--glass);border:1px solid rgba(255,255,255,0.04);padding:8px 10px;border-radius:8px;color:var(--muted);cursor:pointer}
+    button.primary{background:linear-gradient(90deg,var(--accent),#3bb7ff);color:white;border:none}
+    button.warn{background:linear-gradient(90deg,#ff6b6b,#ffb86b);color:#111}
+    .search{margin:10px 0}
+    .search input{width:100%;padding:8px;border-radius:8px;border:1px solid rgba(255,255,255,0.04);background:transparent;color:var(--muted)}
+    .notes{flex:1;overflow:auto;margin-top:8px;padding-right:4px}
+    .note-item{display:flex;justify-content:space-between;align-items:center;padding:8px;border-radius:8px;cursor:pointer;margin-bottom:6px}
+    .note-item:hover{background:rgba(255,255,255,0.02)}
+    .note-item.active{background:linear-gradient(90deg, rgba(124,92,255,0.12), rgba(59,183,255,0.06));border-left:3px solid var(--accent);padding-left:6px}
+    .note-meta{font-size:13px;color:var(--muted)}
+
+    /* Editor */
+    .editor{background:linear-gradient(180deg,#071726, #06121a);border-radius:12px;padding:18px;display:flex;flex-direction:column}
+    .editor-head{display:flex;gap:12px;align-items:center;margin-bottom:12px}
+    .note-title{flex:1;padding:10px;border-radius:10px;border:1px solid rgba(255,255,255,0.03);background:transparent;color:#e6eef6;font-size:18px}
+    .toolbar{display:flex;gap:8px}
+    .split{display:grid;grid-template-columns:1fr 380px;gap:12px;height:calc(100% - 64px)}
+    textarea{width:100%;height:100%;resize:none;padding:12px;border-radius:10px;border:1px solid rgba(255,255,255,0.03);background:transparent;color:#e6eef6;font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, "Source Code Pro", monospace}
+    .preview{padding:12px;border-radius:10px;border:1px solid rgba(255,255,255,0.03);overflow:auto;background:linear-gradient(180deg, rgba(255,255,255,0.01), transparent)}
+    .muted{color:var(--muted);font-size:13px}
+
+    /* responsive */
+    @media (max-width:880px){
+      .app{grid-template-columns:1fr;}
+      .sidebar{order:2}
+      .split{grid-template-columns:1fr}
+      .preview{display:none}
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="logo">N</div>
+        <div>
+          <div class="title">Local Notepad</div>
+          <div class="muted">Saved to your browser</div>
+        </div>
+      </div>
+
+      <div class="controls">
+        <button id="btn-new" class="primary" title="New note (Ctrl+N)">New</button>
+        <button id="btn-export" title="Export all notes">Export</button>
+        <button id="btn-import" title="Import notes">Import</button>
+      </div>
+
+      <div class="search">
+        <input id="search" placeholder="Search notes..." />
+      </div>
+
+      <div class="notes" id="notesList" aria-live="polite"></div>
+
+      <div class="muted" style="margin-top:10px">Tip: Autosaves while you type. Use <strong>Ctrl+S</strong> to force save, <strong>Ctrl+Shift+D</strong> to delete current note.</div>
+    </aside>
+
+    <main class="editor">
+      <div class="editor-head">
+        <input id="noteTitle" class="note-title" placeholder="Untitled note" />
+        <div class="toolbar">
+          <button id="btn-delete" class="warn" title="Delete current note">Delete</button>
+          <button id="btn-clear" title="Clear editor">Clear</button>
+        </div>
+      </div>
+
+      <div class="split">
+        <div>
+          <textarea id="noteBody" placeholder="Start writing..." spellcheck="false"></textarea>
+        </div>
+        <div>
+          <div class="muted">Preview</div>
+          <div class="preview" id="preview"></div>
+        </div>
+      </div>
+
+    </main>
+  </div>
+
+  <input type="file" id="fileInput" accept="application/json" style="display:none" />
+
+  <script>
+    // ===== Simple local-notepad using localStorage =====
+    // Storage key
+    const STORAGE_KEY = 'local-notepad.v1';
+
+    // DOM
+    const notesList = document.getElementById('notesList');
+    const btnNew = document.getElementById('btn-new');
+    const btnDelete = document.getElementById('btn-delete');
+    const btnExport = document.getElementById('btn-export');
+    const btnImport = document.getElementById('btn-import');
+    const btnClear = document.getElementById('btn-clear');
+    const searchInput = document.getElementById('search');
+    const titleInput = document.getElementById('noteTitle');
+    const bodyInput = document.getElementById('noteBody');
+    const preview = document.getElementById('preview');
+    const fileInput = document.getElementById('fileInput');
+
+    // State
+    let notes = []; // {id,title,content,updated}
+    let currentId = null;
+    let saveTimer = null;
+
+    // Utilities
+    function load(){
+      try{
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if(!raw) return;
+        const parsed = JSON.parse(raw);
+        if(Array.isArray(parsed)) notes = parsed;
+        else notes = [];
+      }catch(e){ console.error('Failed to load notes', e); notes = []; }
+    }
+    function save(){
+      try{
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(notes));
+        // console.log('Saved', notes.length);
+      }catch(e){ console.error('Failed to save notes', e); }
+    }
+    function makeId(){return Date.now().toString(36) + Math.random().toString(36).slice(2,8)}
+
+    function createNote(title = 'Untitled', content = ''){
+      const note = {id: makeId(), title, content, updated: Date.now()};
+      notes.unshift(note);
+      currentId = note.id;
+      save();
+      renderNotes();
+      renderCurrent();
+    }
+
+    function updateCurrent(){ 
+      const note = notes.find(n=>n.id===currentId);
+      if(!note) return;
+      note.title = titleInput.value || 'Untitled';
+      note.content = bodyInput.value;
+      note.updated = Date.now();
+      save();
+      renderNotes();
+    }
+
+    function deleteCurrent(){
+      if(!currentId) return;
+      const idx = notes.findIndex(n=>n.id===currentId);
+      if(idx===-1) return;
+      if(!confirm('Delete this note? This cannot be undone.')) return;
+      notes.splice(idx,1);
+      currentId = notes[0]?.id || null;
+      save();
+      renderNotes();
+      renderCurrent();
+    }
+
+    function renderNotes(filter=''){
+      notesList.innerHTML = '';
+      const q = filter.trim().toLowerCase();
+      notes.forEach(n=>{
+        if(q){
+          if(!(n.title.toLowerCase().includes(q) || n.content.toLowerCase().includes(q))) return;
+        }
+        const el = document.createElement('div');
+        el.className = 'note-item' + (n.id===currentId? ' active':'');
+        el.innerHTML = `<div>
+            <div style="font-weight:600">${escapeHtml(n.title)}</div>
+            <div class="note-meta">${new Date(n.updated).toLocaleString()}</div>
+          </div>`;
+        el.addEventListener('click',()=>{ currentId = n.id; renderNotes(); renderCurrent(); });
+        notesList.appendChild(el);
+      });
+      if(notesList.children.length===0) notesList.innerHTML = '<div class="muted">No notes yet — create one.</div>';
+    }
+
+    function renderCurrent(){
+      const note = notes.find(n=>n.id===currentId);
+      if(!note){ titleInput.value=''; bodyInput.value=''; preview.innerHTML=''; return; }
+      titleInput.value = note.title;
+      bodyInput.value = note.content;
+      renderPreview(note.content);
+    }
+
+    function renderPreview(md){
+      // Simple preview: convert line breaks and basic markdown headings (#)
+      if(!md) { preview.innerHTML = '<div class="muted">Nothing to preview</div>'; return; }
+      let out = md
+        .replace(/^### (.*$)/gim,'<h3>$1</h3>')
+        .replace(/^## (.*$)/gim,'<h2>$1</h2>')
+        .replace(/^# (.*$)/gim,'<h1>$1</h1>')
+        .replace(/\*\*(.*?)\*\*/g,'<strong>$1</strong>')
+        .replace(/\*(.*?)\*/g,'<em>$1</em>')
+        .replace(/`([^`]+)`/g,'<code>$1</code>')
+        .replace(/\n/g,'<br/>');
+      preview.innerHTML = out;
+    }
+
+    function escapeHtml(str){
+      return (str||'').replace(/[&<>"']/g, c=> ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    }
+
+    // Debounced autosave
+    function scheduleSave(){
+      if(saveTimer) clearTimeout(saveTimer);
+      saveTimer = setTimeout(()=>{
+        if(currentId) updateCurrent();
+      }, 600);
+    }
+
+    // Keyboard shortcuts
+    window.addEventListener('keydown', (e)=>{
+      if((e.ctrlKey || e.metaKey) && e.key.toLowerCase()==='s'){
+        e.preventDefault();
+        updateCurrent();
+        alert('Saved');
+      }
+      if((e.ctrlKey || e.metaKey) && e.key.toLowerCase()==='n'){
+        e.preventDefault(); createNote();
+      }
+      if((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase()==='d'){
+        e.preventDefault(); deleteCurrent();
+      }
+    });
+
+    // Events
+    btnNew.addEventListener('click', ()=>createNote());
+    btnDelete.addEventListener('click', ()=>deleteCurrent());
+    btnClear.addEventListener('click', ()=>{ titleInput.value=''; bodyInput.value=''; renderPreview(''); scheduleSave(); });
+
+    searchInput.addEventListener('input', ()=>renderNotes(searchInput.value));
+
+    titleInput.addEventListener('input', ()=>{
+      scheduleSave();
+    });
+    bodyInput.addEventListener('input', ()=>{
+      renderPreview(bodyInput.value);
+      scheduleSave();
+    });
+
+    // Export / Import
+    btnExport.addEventListener('click', ()=>{
+      const blob = new Blob([JSON.stringify(notes, null, 2)], {type:'application/json'});
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');a.href=url;a.download='notes.json';a.click();URL.revokeObjectURL(url);
+    });
+
+    btnImport.addEventListener('click', ()=>fileInput.click());
+    fileInput.addEventListener('change', (ev)=>{
+      const f = ev.target.files[0]; if(!f) return;
+      const r = new FileReader();
+      r.onload = ()=>{
+        try{
+          const parsed = JSON.parse(r.result);
+          if(!Array.isArray(parsed)) throw new Error('Invalid format');
+          // merge by id; imported notes go to top
+          parsed.reverse().forEach(n=>{
+            if(!n.id) n.id = makeId();
+            notes.unshift(n);
+          });
+          save(); renderNotes(); renderCurrent();
+          alert('Imported ' + parsed.length + ' notes');
+        }catch(err){ alert('Import failed: ' + err.message); }
+      };
+      r.readAsText(f);
+      fileInput.value = '';
+    });
+
+    // Init
+    load();
+    if(notes.length) currentId = notes[0].id;
+    renderNotes();
+    renderCurrent();
+
+    // Create first note if empty
+    if(!notes.length) createNote('By Aazil', 'This is a local notepad. Notes are saved to your browser, its using localStorage to store your notes.');
+
+  </script>
+</body>
+</html>
